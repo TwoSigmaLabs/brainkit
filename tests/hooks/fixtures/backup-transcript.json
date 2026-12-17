@@ -1,0 +1,69 @@
+{
+ "script": "backup-transcript.sh",
+ "cases": [
+  {
+   "name": "compact: gz copy named <date>-<sid8>-compact",
+   "args": [
+    "compact"
+   ],
+   "expect": "none",
+   "setup": "printf '{\"a\":1}\\n' > $T/tr.jsonl",
+   "input": {
+    "session_id": "abcdef1234567",
+    "transcript_path": "@T@/tr.jsonl"
+   },
+   "check": "f=$(ls $T/home/.brainkit/transcript-backups/*-abcdef12-compact.jsonl.gz) && gzip -dc $f | grep -q '\"a\":1'"
+  },
+  {
+   "name": "missing transcript: no-op",
+   "args": [
+    "end"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "x",
+    "transcript_path": "/nope"
+   },
+   "check": "[ $(ls $T/home/.brainkit/transcript-backups | wc -l) -eq 1 ]"
+  },
+  {
+   "name": "--prune deletes >30 day files, keeps recent",
+   "args": [
+    "--prune"
+   ],
+   "expect": "any",
+   "setup": "touch -t 202601010000 $T/home/.brainkit/transcript-backups/old.jsonl.gz",
+   "input": {},
+   "check": "[ ! -f $T/home/.brainkit/transcript-backups/old.jsonl.gz ] && [ $(ls $T/home/.brainkit/transcript-backups | wc -l) -eq 1 ]"
+  },
+  {
+   "name": "--prune enforces size cap oldest-first",
+   "args": [
+    "--prune"
+   ],
+   "expect": "any",
+   "env": {
+    "PRUNE_MAX_MB": "1"
+   },
+   "setup": "head -c 700000 /dev/urandom > $T/home/.brainkit/transcript-backups/b1.gz; touch -t 202610010000 $T/home/.brainkit/transcript-backups/b1.gz; head -c 700000 /dev/urandom > $T/home/.brainkit/transcript-backups/b2.gz",
+   "input": {},
+   "check": "[ ! -f $T/home/.brainkit/transcript-backups/b1.gz ] && [ -f $T/home/.brainkit/transcript-backups/b2.gz ]"
+  },
+  {
+   "name": "default config (backup_transcript=false): no backup",
+   "args": [
+    "end"
+   ],
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "setup": "printf '{\"a\":1}\\n' > $T/tr2.jsonl",
+   "input": {
+    "session_id": "zz99zz99zz",
+    "transcript_path": "@T@/tr2.jsonl"
+   },
+   "check": "! ls $T/home/.brainkit/transcript-backups | grep -q zz99zz99"
+  }
+ ]
+}

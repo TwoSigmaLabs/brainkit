@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Remove git worktrees whose work is fully merged. Dry run by default; --apply removes.
+# Safe = not the main checkout, no tracked changes, no untracked files except .serena/ .DS_Store,
+# HEAD is an ancestor of an integration branch on origin (develop, main, master),
+# the branch has commits of its own (not a just-cut lane), no process has its cwd inside, and nothing (outside node_modules/.venv) changed in the last 2 h.
+# Needs [brain].hub in brainkit.toml: every repo directly under it is scanned.
+# ponytail: squash-merged branches are not ancestors, so they are reported as KEEP; check those by hand.
+set -uo pipefail
+HUB="$(python3 "$(cd "$(dirname "$0")" && pwd -P)/../lib/brainkit_config.py" brain.hub)"
+[ -n "$HUB" ] && [ -d "$HUB" ] || { echo "prune-worktrees: no [brain].hub configured; nothing to do"; exit 0; }
+APPLY=0; [ "${1:-}" = "--apply" ] && APPLY=1
+cwds=$(lsof -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+freed=0
+for repo in "$HUB"/*/; do
+  [ -d "$repo/.git" ] || continue
+  main=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || continue
+  git -C "$repo" worktree prune 2>/dev/null
+  git -C "$repo" fetch -q origin 2>/dev/null &
+  fpid=$!; ( sleep 60; kill $fpid 2>/dev/null ) & wd=$!; wait $fpid 2>/dev/null; kill $wd 2>/dev/null
+  bases=$(git -C "$repo" for-each-ref --format='%(refname)' refs/remotes/origin | grep -E 'origin/(develop|main|master)$')
+  git -C "$repo" worktree list --porcelain | awk '/^worktree /{sub(/^worktree /,""); print}' | while IFS= read -r wt; do
+    [ "$wt" = "$main" ] && continue
+    [ -d "$wt" ] || continue
+    why=""
+    st=$(git -C "$wt" status --porcelain 2>/dev/null | grep -v -E '^\?\? (\.serena/|\.DS_Store|.*/\.DS_Store)$')
+    [ -n "$st" ] && why="dirty"
+    if [ -z "$why" ]; then
+      merged=0; for b in $bases; do git -C "$wt" merge-base --is-ancestor HEAD "$b" 2>/dev/null && { merged=1; break; }; done
+      [ $merged = 1 ] || why="not merged"
+    fi
+    # A lane branch whose tip is still on a base's first-parent line has no commits of its own yet:
+    # a builder just cut it. Merged lanes sit off that line.
+    # No grep -q here: it closes the pipe early and pipefail turns that into a non-match.
+    if [ -z "$why" ] && git -C "$wt" symbolic-ref -q HEAD >/dev/null; then
+      head=$(git -C "$wt" rev-parse HEAD)
+      for b in $bases; do git -C "$wt" rev-list --first-parent "$b" | grep -x "$head" >/dev/null && { why="fresh lane"; break; }; done
+    fi
+    [ -z "$why" ] && printf '%s\n' "$cwds" | grep -F "$wt" >/dev/null && why="in use"
+    if [ -z "$why" ]; then
+      recent=$(find "$wt" -mmin -120 -not -path '*/node_modules/*' -not -path '*/.venv/*' -not -path '*/.git' -type f -print -quit 2>/dev/null)
+      [ -n "$recent" ] && why="touched <2h"
+    fi
+    if [ -n "$why" ]; then echo "KEEP  $why  $wt"; continue; fi
+    kb=$(du -sk "$wt" 2>/dev/null | cut -f1)
+    br=$(git -C "$wt" symbolic-ref --short -q HEAD)
+    if [ $APPLY = 1 ]; then
+      git -C "$repo" worktree remove --force "$wt" && { [ -n "$br" ] && git -C "$repo" branch -d "$br" >/dev/null 2>&1; echo "DEL   $((kb/1024)) MB  $wt"; }
+    else
+      echo "SAFE  $((kb/1024)) MB  $wt"
+    fi
+  done
+done

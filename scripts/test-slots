@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prints the number of real test runs on this machine (pytest / vitest / tsc --noEmit), one per run, not per wrapper.
+# Rule: start a run only when this prints 0 or 1 (at most 2 runs machine-wide) and load < 30.
+ps -axo comm=,args= | awk '$1 ~ /[Pp]ython|node/ && /pytest|vitest|tsc --noEmit/ && !/worker|forks|threads/' | wc -l | tr -d ' '

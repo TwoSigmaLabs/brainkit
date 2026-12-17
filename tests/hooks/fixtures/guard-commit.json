@@ -1,0 +1,176 @@
+{
+ "script": "guard-commit.sh",
+ "cases": [
+  {
+   "name": "t_simplify: git commit -m x (no issue) denied",
+   "expect": "deny",
+   "match": "issue reference",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git commit -m x"
+    }
+   }
+  },
+  {
+   "name": "t_simplify: cd r && git commit (no issue) denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "cd @MAIN@ && git commit -m x"
+    }
+   }
+  },
+  {
+   "name": "t_simplify: git -C r commit (no issue) denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "git -C @MAIN@ commit -m x"
+    }
+   }
+  },
+  {
+   "name": "issue ref + staged .py -> /simplify context, valid JSON (2+ files)",
+   "expect": "context",
+   "match": "simplify",
+   "setup": "echo 'x=2' > $MAIN/y.py && git -C $MAIN add y.py",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git commit -m 'fix(x): thing (#12)'"
+    }
+   },
+   "check": "echo \"$OUT\" | jq -e '.hookSpecificOutput.additionalContext | test(\"2 staged\")'"
+  },
+  {
+   "name": "cd r && commit with issue: context names the right repo",
+   "expect": "context",
+   "match": "in repo ",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "cd @MAIN@ && git add -A && git commit -m 'feat: y (#7)'"
+    }
+   }
+  },
+  {
+   "name": "git -C r commit with [no-issue: trivial]",
+   "expect": "context",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "git -C @MAIN@ commit -m 'typo [no-issue: trivial]'"
+    }
+   }
+  },
+  {
+   "name": "heredoc message with Closes #34 accepted",
+   "expect": "context",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git commit -m \"$(cat <<'EOF'\nfix: z\n\nCloses #34\nEOF\n)\""
+    }
+   }
+  },
+  {
+   "name": "heredoc message without issue denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git commit -m \"$(cat <<'EOF'\nfix: z\nEOF\n)\""
+    }
+   }
+  },
+  {
+   "name": "-am with issue on clean feature repo: silent",
+   "expect": "none",
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit -am 'x (#9)'"
+    }
+   }
+  },
+  {
+   "name": "--amend --no-edit (no message) not checked",
+   "expect": "none",
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit --amend --no-edit"
+    }
+   }
+  },
+  {
+   "name": "issue URL accepted",
+   "expect": "none",
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit -m 'x, see https://github.com/acme-org/api/issues/1997'"
+    }
+   }
+  },
+  {
+   "name": "not a commit: ignored",
+   "expect": "none",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git status"
+    }
+   }
+  },
+  {
+   "name": "gitleaks: staged fake GitHub token denied, paths only",
+   "expect": "deny",
+   "match": "leak\\.txt",
+   "setup": "mkdir -p $T/hub/leak && cd $T/hub/leak && git init -q && printf 'tok = \"%s%s\"\\n' ghp_ 8xKq2Lm9Vb4Nc7Td1Rf6Gh3Jw5Yp0Zs2Ae4Uo > leak.txt && git add leak.txt",
+   "input": {
+    "cwd": "@HUB@/leak",
+    "tool_input": {
+     "command": "git commit -m 'add (#5)'"
+    }
+   },
+   "check": "! echo \"$OUT\" | grep -q 8xKq2Lm9"
+  },
+  {
+   "name": "None path: -F to missing file -> empty message -> deny",
+   "expect": "deny",
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit -F /nope/msg.txt"
+    }
+   }
+  },
+  {
+   "name": "None path: -m as last token (no value) -> deny, no crash",
+   "expect": "deny",
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit -m"
+    }
+   }
+  },
+  {
+   "name": "default config (require_issue_ref=false): commit without issue allowed",
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "input": {
+    "cwd": "@FEAT@",
+    "tool_input": {
+     "command": "git commit -m x"
+    }
+   }
+  }
+ ]
+}

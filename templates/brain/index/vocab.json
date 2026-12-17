@@ -1,0 +1,34 @@
+{
+ "project": [
+  "hub",
+  "memory"
+ ],
+ "kind": [
+  "fact",
+  "rule",
+  "trap",
+  "reference",
+  "checkpoint",
+  "decision",
+  "incident",
+  "log"
+ ],
+ "topic": [
+  "infra",
+  "deploy",
+  "ci",
+  "db",
+  "security",
+  "secrets",
+  "testing",
+  "release",
+  "review",
+  "github",
+  "memory",
+  "cost"
+ ],
+ "status": [
+  "live",
+  "superseded"
+ ]
+}

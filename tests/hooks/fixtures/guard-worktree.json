@@ -1,0 +1,100 @@
+{
+ "script": "guard-worktree.sh",
+ "cases": [
+  {
+   "name": "worktree add ../repo-slug-wt from repo allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git worktree add ../repo-fix-1-wt -b fix/1"
+    }
+   }
+  },
+  {
+   "name": "git -C repo worktree add sibling -wt allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "git -C @MAIN@ worktree add @HUB@/repo-y-wt"
+    }
+   }
+  },
+  {
+   "name": "from hub root asks",
+   "expect": "ask",
+   "match": "hub root",
+   "input": {
+    "cwd": "@HUB@",
+    "tool_input": {
+     "command": "git worktree add repo-z-wt"
+    }
+   }
+  },
+  {
+   "name": "target not ../<repo>-<slug>-wt asks",
+   "expect": "ask",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git worktree add /tmp/elsewhere -b x"
+    }
+   }
+  },
+  {
+   "name": "target inside repo asks",
+   "expect": "ask",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git worktree add .worktrees/x"
+    }
+   }
+  },
+  {
+   "name": "from inside a linked worktree denied",
+   "expect": "deny",
+   "match": "linked worktree",
+   "input": {
+    "cwd": "@WT@",
+    "tool_input": {
+     "command": "git worktree add ../repo-q-wt"
+    }
+   }
+  },
+  {
+   "name": "git worktree list ignored",
+   "expect": "none",
+   "input": {
+    "cwd": "@WT@",
+    "tool_input": {
+     "command": "git worktree list"
+    }
+   }
+  },
+  {
+   "name": "None path: worktree add with no path -> silent",
+   "expect": "none",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git worktree add"
+    }
+   }
+  },
+  {
+   "name": "default config (hub empty): guard is off",
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "git worktree add /tmp/elsewhere -b x"
+    }
+   }
+  }
+ ]
+}

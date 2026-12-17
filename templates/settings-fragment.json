@@ -1,0 +1,248 @@
+{
+  "_comment": "brainkit hooks. The installer substitutes __BRAINKIT_ROOT__ with the kit root. brainkit's hook groups are appended next to your own; a reinstall replaces only the groups that point into the kit. Every hook reads ~/.config/brainkit/brainkit.toml and turns itself off per [hooks].",
+  "replace": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" start",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/prompt-router.sh\"",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" prompt",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-bash.sh\"",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-commit.sh\"",
+              "if": "Bash(git commit *)",
+              "timeout": 10
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-commit.sh\"",
+              "if": "Bash(git -C *)",
+              "timeout": 10
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-gh.sh\"",
+              "if": "Bash(gh *)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-worktree.sh\"",
+              "if": "Bash(git worktree add *)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-worktree.sh\"",
+              "if": "Bash(git -C *)",
+              "timeout": 5
+            }
+          ]
+        },
+        {
+          "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/guard-files.sh\"",
+              "timeout": 5
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/audit-log.sh\"",
+              "async": true
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/post-issue.sh\"",
+              "if": "Bash(gh issue create *)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/milestone.sh\"",
+              "if": "Bash(gh pr merge *)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/milestone.sh\"",
+              "if": "Bash(gcloud run services update-traffic *)",
+              "timeout": 5
+            }
+          ]
+        },
+        {
+          "matcher": "mcp__.*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/milestone.sh\"",
+              "timeout": 5
+            }
+          ]
+        },
+        {
+          "matcher": "Edit|Write|MultiEdit",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/size-guard.sh\"",
+              "if": "Edit(**/MEMORY.md)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/size-guard.sh\"",
+              "if": "Write(**/MEMORY.md)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/size-guard.sh\"",
+              "if": "Edit(**/now.md)",
+              "timeout": 5
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/size-guard.sh\"",
+              "if": "Write(**/now.md)",
+              "timeout": 5
+            }
+          ]
+        },
+        {
+          "matcher": "Artifact",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" artifact",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "PostToolBatch": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/ctx-guard.sh\" PostToolBatch",
+              "timeout": 3
+            }
+          ]
+        }
+      ],
+      "PermissionDenied": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" denied",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "Notification": [
+        {
+          "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|agent_completed",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" notify",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" stop",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "StopFailure": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" stopfail",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "PreCompact": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/backup-transcript.sh\" compact",
+              "async": true
+            }
+          ]
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/hookd.sh\" end",
+              "timeout": 3
+            },
+            {
+              "type": "command",
+              "command": "bash \"__BRAINKIT_ROOT__/hooks/backup-transcript.sh\" end",
+              "async": true
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

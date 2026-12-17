@@ -1,0 +1,7 @@
+{"script": "size-guard.sh", "cases": [
+ {"name": "MEMORY.md over 12 KB warns", "expect": "context", "match": "SIZE: .*MEMORY.md", "setup": "mkdir -p $T/m && head -c 13000 /dev/zero | tr '\\0' a > $T/m/MEMORY.md", "input": {"tool_input": {"file_path": "@T@/m/MEMORY.md"}}},
+ {"name": "MEMORY.md over 150 lines warns", "expect": "context", "setup": "seq 1 160 > $T/m/MEMORY.md", "input": {"tool_input": {"file_path": "@T@/m/MEMORY.md"}}},
+ {"name": "small MEMORY.md silent", "expect": "none", "setup": "seq 1 10 > $T/m/MEMORY.md", "input": {"tool_input": {"file_path": "@T@/m/MEMORY.md"}}},
+ {"name": "now.md over 6 KB warns", "expect": "context", "match": "now.md", "setup": "head -c 7000 /dev/zero | tr '\\0' a > $T/m/now.md", "input": {"tool_input": {"file_path": "@T@/m/now.md"}}},
+ {"name": "other file silent", "expect": "none", "setup": "head -c 20000 /dev/zero > $T/m/big.md", "input": {"tool_input": {"file_path": "@T@/m/big.md"}}}
+]}

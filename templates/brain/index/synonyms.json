@@ -1,0 +1,34 @@
+{
+ "db": [
+  "database",
+  "postgres",
+  "mongo",
+  "sql"
+ ],
+ "pr": [
+  "pull request"
+ ],
+ "wt": [
+  "worktree"
+ ],
+ "ci": [
+  "github actions",
+  "pipeline",
+  "workflow run"
+ ],
+ "deploy": [
+  "release",
+  "rollout",
+  "ship"
+ ],
+ "key": [
+  "api key",
+  "credential",
+  "token"
+ ],
+ "bill": [
+  "billing",
+  "cost",
+  "spend"
+ ]
+}

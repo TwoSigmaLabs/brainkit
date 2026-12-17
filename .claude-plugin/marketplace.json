@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "brainkit",
+  "description": "brainkit marketplace (design stage)",
+  "owner": {
+    "name": "brainkit contributors"
+  },
+  "plugins": [
+    {
+      "name": "brainkit",
+      "description": "Shared memory + handoff kit for Claude Code and Codex (design stage)",
+      "source": "./plugin",
+      "category": "productivity"
+    }
+  ]
+}

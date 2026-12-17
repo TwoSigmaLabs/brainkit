@@ -1,0 +1,16 @@
+{
+  "name": "brainkit",
+  "version": "0.2.0",
+  "description": "Shared memory + handoff kit for Codex and Claude Code",
+  "author": {
+    "name": "brainkit contributors"
+  },
+  "repository": "https://github.com/TwoSigmaLabs/brainkit",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "handoff",
+    "checkpoint"
+  ],
+  "skills": "./skills-codex/"
+}

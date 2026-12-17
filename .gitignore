@@ -1,0 +1,18 @@
+# Never ship brain content, secrets or local state
+.env*
+*.sqlite
+*.sqlite3
+.locks/
+*.tmp
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+*.egg-info/
+.DS_Store
+# a user's real config lives outside the repo
+brainkit.toml
+!brainkit.toml.example
+# test sandboxes
+tests/**/_sandbox/

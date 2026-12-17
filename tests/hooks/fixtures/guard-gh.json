@@ -1,0 +1,203 @@
+{
+ "script": "guard-gh.sh",
+ "cases": [
+  {
+   "name": "gh issue create in acme-org repo allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "gh issue create --title t --body b"
+    }
+   }
+  },
+  {
+   "name": "gh pr create in template repo of another owner denied",
+   "expect": "deny",
+   "match": "someone/Template-x",
+   "input": {
+    "cwd": "@TMPL@",
+    "tool_input": {
+     "command": "gh pr create --fill"
+    }
+   }
+  },
+  {
+   "name": "cd template && gh issue comment denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "cd @TMPL@ && gh issue comment 3 --body hi"
+    }
+   }
+  },
+  {
+   "name": "-R foreign/repo denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@MAIN@",
+    "tool_input": {
+     "command": "gh issue create -R octo/hello --title t"
+    }
+   }
+  },
+  {
+   "name": "-R acme-org/api allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh pr merge 12 -R acme-org/api --squash"
+    }
+   }
+  },
+  {
+   "name": "-R owned repo that is a template denied",
+   "expect": "deny",
+   "match": "template",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh issue create -R acme-org/Template-app --title t"
+    }
+   }
+  },
+  {
+   "name": "gh write with no repo context denied (asks for -R)",
+   "expect": "deny",
+   "match": "-R owner/repo",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh issue create --title t"
+    }
+   }
+  },
+  {
+   "name": "gh issue list (read) allowed anywhere",
+   "expect": "none",
+   "input": {
+    "cwd": "@TMPL@",
+    "tool_input": {
+     "command": "gh issue list --search x"
+    }
+   }
+  },
+  {
+   "name": "gh api GET allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh api repos/octo/x/pulls"
+    }
+   }
+  },
+  {
+   "name": "gh api -X POST to foreign repo denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh api -X POST repos/octo/x/issues -f title=t"
+    }
+   }
+  },
+  {
+   "name": "gh api -f to own org allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh api repos/acme-org/api/issues -f title=t"
+    }
+   }
+  },
+  {
+   "name": "gh api graphql mutation allowed (project board)",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh api graphql -f query='mutation{x}'"
+    }
+   }
+  },
+  {
+   "name": "gh project item-add to own org allowed",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh project item-add 1 --owner acme-org --url https://github.com/acme-org/api/issues/1"
+    }
+   }
+  },
+  {
+   "name": "gh project item-add to foreign org denied",
+   "expect": "deny",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh project item-add 1 --owner octo --url u"
+    }
+   }
+  },
+  {
+   "name": "None path: URL arg without repo part falls back to cwd origin (template -> deny)",
+   "expect": "deny",
+   "match": "Template-x",
+   "input": {
+    "cwd": "@TMPL@",
+    "tool_input": {
+     "command": "gh pr comment https://github.com/foo --body x"
+    }
+   }
+  },
+  {
+   "name": "None path: full PR URL arg sets owner (own org allowed)",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh pr merge https://github.com/acme-org/api/pull/5 --squash"
+    }
+   }
+  },
+  {
+   "name": "None path: missing tool_input -> silent",
+   "expect": "none",
+   "input": {
+    "cwd": "@T@"
+   }
+  },
+  {
+   "name": "default config (no allowed_owners): foreign owner allowed",
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "input": {
+    "cwd": "@T@",
+    "tool_input": {
+     "command": "gh issue create -R octo/other -t x"
+    }
+   }
+  },
+  {
+   "name": "default config: template repo still denied",
+   "expect": "deny",
+   "match": "template",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "input": {
+    "cwd": "@TMPL@",
+    "tool_input": {
+     "command": "gh pr create -t x"
+    }
+   }
+  }
+ ]
+}

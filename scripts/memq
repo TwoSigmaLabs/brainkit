@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""memq — search your shared memory (brain + optional Claude auto-memory).
+
+  memq index [--full]                 incremental (sha256) rebuild of brain/index/
+  memq "<query>" [--project X] [--kind Y] [--status live|all] [-k 5] [--json]
+  memq doctor                         frontmatter, tags, duplicates, broken links
+  memq show <path-or-name>            print one memory
+
+Sources: <brain>/**/*.md (not personal/, index/, dot-dirs, IGNORE globs; archive/ = superseded)
+and, when [index].include_claude_memory is true, ~/.claude/projects/*/memory/*.md (not MEMORY.md).
+The brain folder comes from brainkit.toml ([brain].path).
+Outputs: brain/index/memory-index.jsonl (source of truth, git-tracked) and
+brain/index/memory-index.sqlite (FTS5 cache, gitignored, rebuilt from scratch when missing).
+Env overrides (tests): BRAIN_DIR, CLAUDE_PROJECTS_DIR.
+"""
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+# argparse/difflib/glob/hashlib/fnmatch are imported lazily: a warm query must stay <50 ms
+from pathlib import Path
+
+HERE = Path(os.path.realpath(__file__)).parent
+sys.path.insert(0, str(HERE.parent / "lib"))
+from brainkit_config import brain_path, cfg  # noqa: E402
+
+BRAIN = brain_path()
+USE_CLAUDE_MEMORY = bool(cfg()["index"].get("include_claude_memory", True))
+PROJECTS = Path(os.environ.get("CLAUDE_PROJECTS_DIR") or Path.home() / ".claude" / "projects")
+IDX = BRAIN / "index"
+JSONL, DB, VOCAB, SYN = (IDX / "memory-index.jsonl", IDX / "memory-index.sqlite",
+                         IDX / "vocab.json", IDX / "synonyms.json")
+SKIP_TOP = {"personal", "index"}
+# bulk dumps that drown real notes; extend here rather than per-call flags
+IGNORE = ["*/node_modules/*"] + list(cfg()["index"].get("ignore", []))
+WEIGHTS = (10.0, 8.0, 6.0, 6.0, 0.2)  # name, desc, tags, aliases, body_head (body >0.3 lets long notes win; eval R@5 0.93 -> 1.00)
+SUPERSEDED_FACTOR = 0.6
+SYN_FACTOR = 0.4  # synonym-only terms count less than the user's own words
+STOP = set("""a an the and or of to in on for is are was be by with how do i my does what which who
+where why can should it this that from at as so not don't use used using its into vs via we our""".split())
+SEED_SYNONYMS = {
+    "db": ["database", "postgres", "mongo"], "pr": ["pull request"], "wt": ["worktree"],
+    "ci": ["github actions", "pipeline"], "deploy": ["release", "rollout"],
+    "key": ["api key", "credential", "token"],
+}
+SEED_VOCAB = {
+    "project": ["hub", "memory"],
+    "kind": ["fact", "rule", "trap", "reference", "checkpoint", "decision", "log"],
+    "topic": ["infra", "deploy", "ci", "security", "memory", "testing"],
+}
+
+
+# ---------------------------------------------------------------- parsing
+def parse_frontmatter(text):
+    """Small YAML subset: scalars, [inline, lists], block '- ' lists, one nested map level."""
+    if not text.startswith("---\n"):
+        return None, text
+    end = text.find("\n---", 4)
+    if end < 0:
+        return None, text
+    raw, body = text[4:end], text[end + 4:].lstrip("-").lstrip("\n")
+    fm, key, parent = {}, None, None
+    for line in raw.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        ind = len(line) - len(line.lstrip())
+        s = line.strip()
+        if s.startswith("- ") and key is not None:
+            tgt = fm[parent] if parent and ind > 0 and isinstance(fm.get(parent), dict) else fm
+            if not isinstance(tgt.get(key), list):
+                tgt[key] = []
+            tgt[key].append(_scalar(s[2:]))
+            continue
+        if ":" not in s:
+            continue
+        k, v = s.split(":", 1)
+        k, v = k.strip(), v.strip()
+        if ind == 0:
+            parent = None
+            fm[k] = _value(v) if v else {}
+            key = k
+            if not v:
+                parent = k
+        elif parent is not None and isinstance(fm.get(parent), dict):
+            fm[parent][k] = _value(v) if v else []
+            key = k
+    for k, v in list(fm.items()):  # empty map that only ever got '- ' items became a list
+        if v == {}:
+            fm[k] = []
+    return fm, body
+
+
+def _scalar(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v
+
+
+def _value(v):
+    if v.startswith("[") and v.endswith("]"):
+        return [_scalar(x) for x in v[1:-1].split(",") if x.strip()]
+    return _scalar(v)
+
+
+def first_h1_and_para(body):
+    name = desc = ""
+    lines = body.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith("# "):
+            name = ln[2:].strip()
+            lines = lines[i + 1:]
+            break
+    para = []
+    for ln in lines:
+        if ln.strip() and not ln.startswith("#"):
+            para.append(ln.strip())
+        elif para:
+            break
+    desc = " ".join(para)[:200]
+    return name, desc
+
+
+def as_list(v):
+    if v is None or v == "":
+        return []
+    return v if isinstance(v, list) else [x.strip() for x in str(v).split(",") if x.strip()]
+
+
+# ---------------------------------------------------------------- sources
+def iter_sources():
+    import fnmatch, glob
+    if BRAIN.is_dir():
+        for root, dirs, files in os.walk(BRAIN):
+            rel_root = os.path.relpath(root, BRAIN)
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                             and not (rel_root == "." and d in SKIP_TOP))
+            for f in sorted(files):
+                if not f.endswith(".md"):
+                    continue
+                rel = os.path.normpath(os.path.join(rel_root, f))
+                if any(fnmatch.fnmatch(rel, g) for g in IGNORE):
+                    continue
+                yield "brain/" + rel, Path(root) / f
+    if not USE_CLAUDE_MEMORY:
+        return
+    for p in sorted(glob.glob(str(PROJECTS / "*" / "memory" / "*.md"))):
+        if os.path.basename(p) != "MEMORY.md":
+            yield f"claude/{Path(p).parent.parent.name}/{os.path.basename(p)}", Path(p)
+
+
+def build_record(doc_id, path, text):
+    import hashlib
+    fm, body = parse_frontmatter(text)
+    meta = (fm or {}).get("metadata") if isinstance((fm or {}).get("metadata"), dict) else {}
+    h1, para = first_h1_and_para(body)
+    stem = path.stem
+    name = str((fm or {}).get("name") or h1 or stem)
+    desc = str((fm or {}).get("description") or para or "")
+    raw_status = str((fm or {}).get("status") or "live").lower()
+    status = raw_status if raw_status in ("live", "superseded") else "live"
+    if doc_id.startswith("brain/archive/"):
+        status = "superseded"
+    updated = str((fm or {}).get("updated") or meta.get("modified") or "")[:10]
+    if not re.match(r"\d{4}-\d\d-\d\d", updated):
+        updated = time.strftime("%Y-%m-%d", time.localtime(path.stat().st_mtime))
+    rec = {
+        "id": doc_id, "name": name, "desc": " ".join(desc.split()),
+        "tags": sorted(set(as_list((fm or {}).get("tags")))),
+        "aliases": as_list((fm or {}).get("aliases")),
+        "status": status, "updated": updated, "path": str(path),
+        "tok": len(text) // 4, "sha": hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16],
+    }
+    if fm is None:
+        rec["nofm"] = True
+    if raw_status != status:
+        rec["bad_status"] = raw_status[:60]
+    if (fm or {}).get("superseded_by"):
+        rec["superseded_by"] = str(fm["superseded_by"])
+    return rec, body
+
+
+# ---------------------------------------------------------------- vocab / synonyms
+def load_json(path, seed):
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(seed, indent=1, ensure_ascii=False) + "\n")
+    try:
+        return json.loads(path.read_text())
+    except Exception as e:
+        print(f"warning: cannot read {path}: {e}", file=sys.stderr)
+        return seed
+
+
+def vocab_tags():
+    v = load_json(VOCAB, SEED_VOCAB)
+    out = {"status:live", "status:superseded"}
+    if isinstance(v, dict):
+        for fam, vals in v.items():
+            if isinstance(vals, dict):  # {"project": {"myrepo": "desc"}}
+                vals = list(vals)
+            if isinstance(vals, list):
+                for x in vals:
+                    x = x if isinstance(x, str) else str((x or {}).get("name", ""))
+                    out.add(x if ":" in x else f"{fam}:{x}")
+    elif isinstance(v, list):
+        out.update(map(str, v))
+    return out
+
+
+def tag_warnings(recs, known):
+    import difflib
+    for r in recs:
+        for t in r["tags"]:
+            if t not in known:
+                hint = difflib.get_close_matches(t, sorted(known), n=1, cutoff=0.6)
+                yield r, t, (hint[0] if hint else None)
+
+
+# ---------------------------------------------------------------- index
+def fts_row(r, body):
+    stem_words = re.sub(r"[_\-.]+", " ", Path(r["path"]).stem)
+    tags = " ".join(t.split(":", 1)[-1] for t in r["tags"])
+    return (r["id"], f"{r['name']} {stem_words}", r["desc"], tags, " ".join(r["aliases"]), body[:1024])
+
+
+def open_db(fresh=False):
+    IDX.mkdir(parents=True, exist_ok=True)
+    if fresh and DB.exists():
+        DB.unlink()
+    con = sqlite3.connect(str(DB))
+    con.executescript("""
+      CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, sha TEXT, json TEXT);
+      CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
+        id UNINDEXED, name, desc, tags, aliases, body_head, tokenize='porter unicode61');
+    """)
+    return con
+
+
+def cmd_index(a):
+    import hashlib
+    sys.path.insert(0, str(HERE))
+    from withlock import locked
+    t0 = time.time()
+    with locked(str(BRAIN / ".locks" / "index.lock"), 120):
+        old = {}
+        if JSONL.exists() and not a.full:
+            for ln in JSONL.read_text().splitlines():
+                if ln.strip():
+                    r = json.loads(ln)
+                    old[r["id"]] = r
+        fresh = a.full or not DB.exists()
+        con = open_db(fresh)
+        cached = dict(con.execute("SELECT id, sha FROM docs"))
+        recs, changed, n_read = [], 0, 0
+        for doc_id, path in iter_sources():
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except (FileNotFoundError, IsADirectoryError):
+                continue  # moved underneath us by a concurrent writer
+            n_read += 1
+            sha = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+            prev = old.get(doc_id)
+            if prev and prev["sha"] == sha and prev["path"] == str(path) and cached.get(doc_id) == sha:
+                recs.append(prev)
+                continue
+            r, body = build_record(doc_id, path, text)
+            recs.append(r)
+            changed += 1
+            con.execute("DELETE FROM fts WHERE id=?", (doc_id,))
+            con.execute("INSERT INTO fts VALUES (?,?,?,?,?,?)", fts_row(r, body))
+            con.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?)", (doc_id, sha, json.dumps(r)))
+        live = {r["id"] for r in recs}
+        gone = [i for i in cached if i not in live]
+        for i in gone:
+            con.execute("DELETE FROM fts WHERE id=?", (i,))
+            con.execute("DELETE FROM docs WHERE id=?", (i,))
+        con.commit()
+        con.close()
+        recs.sort(key=lambda r: r["id"])
+        out = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in recs)
+        if not JSONL.exists() or JSONL.read_text() != out:
+            tmp = JSONL.with_name(JSONL.name + f".{os.getpid()}.tmp")
+            tmp.write_text(out)
+            os.replace(tmp, JSONL)
+        load_json(SYN, SEED_SYNONYMS)
+        warns = list(tag_warnings(recs, vocab_tags()))
+    nofm = sum(1 for r in recs if r.get("nofm"))
+    for r, t, hint in warns[:10]:
+        print(f"warning: unknown tag {t!r} in {r['id']}" + (f" (did you mean {hint!r}?)" if hint else ""),
+              file=sys.stderr)
+    if len(warns) > 10:
+        print(f"warning: … {len(warns) - 10} more unknown tags (memq doctor)", file=sys.stderr)
+    print(f"memq index: {len(recs)} docs ({changed} reindexed, {len(gone)} removed, {nofm} without "
+          f"frontmatter, {len(warns)} unknown tags) in {time.time() - t0:.2f}s")
+    return 0
+
+
+# ---------------------------------------------------------------- query
+def query_terms(q):
+    """-> (original terms, synonym-only terms)."""
+    syn = load_json(SYN, SEED_SYNONYMS)
+    rev = {}
+    for k, vs in syn.items():
+        group = [k] + list(vs)
+        for w in group:
+            rev.setdefault(w.lower(), set()).update(x.lower() for x in group)
+    words = [w.strip("._-") for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*", q.lower())]
+    orig = [w for w in dict.fromkeys(words) if w and w not in STOP and len(w) > 1]
+    extra = []
+    lowq = " " + " ".join(re.findall(r"[a-z0-9]+", q.lower())) + " "
+    keys = orig + [ph for ph in rev if " " in ph and f" {ph} " in lowq]  # multi-word keys
+    for w in keys:
+        extra += [t for t in sorted(rev.get(w, ())) if t not in orig and t not in extra]
+    return orig, extra
+
+
+def fts_expr(terms):
+    parts = []
+    for t in terms:
+        words = re.findall(r"[a-z0-9]+", t)
+        if words:
+            parts.append('"' + " ".join(words) + '"')
+    return " OR ".join(dict.fromkeys(parts))
+
+
+def search(q, project=None, kind=None, status="all", k=5):
+    if not DB.exists():
+        raise SystemExit("no index yet: run `memq index`")
+    orig, extra = query_terms(q)
+    if not orig and not extra:
+        return []
+    con = sqlite3.connect(str(DB))
+    w = ",".join(str(x) for x in WEIGHTS)
+    scores, docs = {}, {}
+    for terms, factor in ((orig, 1.0), (extra, SYN_FACTOR)):
+        expr = fts_expr(terms)
+        if not expr:
+            continue
+        for i, js, sc in con.execute(
+                f"SELECT d.id, d.json, -bm25(fts,0,{w}) FROM fts JOIN docs d ON d.id=fts.id "
+                f"WHERE fts MATCH ? ORDER BY bm25(fts,0,{w}) LIMIT 400", (expr,)):
+            scores[i] = scores.get(i, 0.0) + factor * sc
+            docs[i] = js
+    con.close()
+    rows = [(docs[i], sc) for i, sc in scores.items()]
+    out = []
+    for js, score in rows:
+        r = json.loads(js)
+        tags = set(r["tags"])
+        if project and f"project:{project}" not in tags:
+            continue
+        if kind and f"kind:{kind}" not in tags:
+            continue
+        if status == "live" and r["status"] != "live":
+            continue
+        if r["status"] != "live":
+            score *= SUPERSEDED_FACTOR
+        r["score"] = round(score, 2)
+        out.append(r)
+    out.sort(key=lambda r: -r["score"])
+    return out[:k]
+
+
+def cmd_query(a):
+    res = search(a.query, a.project, a.kind, a.status, a.k)
+    if a.json:
+        print(json.dumps([{x: r[x] for x in ("score", "id", "name", "desc", "tags", "status", "updated",
+                                                "path")} for r in res], ensure_ascii=False, indent=1))
+        return 0
+    if not res:
+        print("no matches (try fewer/other words, or drop --project/--kind)")
+        return 1
+    for i, r in enumerate(res, 1):
+        st = "" if r["status"] == "live" else f" [{r['status']}]"
+        print(f"{i} | {r['score']:.1f} | {','.join(r['tags']) or '-'} | {r['updated']} | "
+              f"{(r['desc'] or r['name'])[:160]}{st} | {r['path']}")
+    return 0
+
+
+# ---------------------------------------------------------------- doctor / show
+def load_index():
+    if not JSONL.exists():
+        raise SystemExit("no index yet: run `memq index`")
+    return [json.loads(ln) for ln in JSONL.read_text().splitlines() if ln.strip()]
+
+
+def toks(s):
+    return {t for t in re.findall(r"[a-z0-9]+", s.lower()) if t not in STOP and len(t) > 2}
+
+
+def cmd_doctor(a):
+    recs = load_index()
+    issues = 0
+    nofm = [r for r in recs if r.get("nofm")]
+    print(f"## missing frontmatter: {len(nofm)}")
+    for r in nofm[:a.limit]:
+        print(f"  {r['path']}")
+    bad = [r for r in recs if r.get("bad_status")]
+    print(f"## status not live|superseded (indexed as live): {len(bad)}")
+    for r in bad[:a.limit]:
+        print(f"  {r['bad_status']!r}  {r['path']}")
+    warns = list(tag_warnings(recs, vocab_tags()))
+    print(f"## unknown tags: {len(warns)}")
+    for r, t, hint in warns[:a.limit]:
+        print(f"  {t!r}" + (f" -> {hint!r}?" if hint else "") + f"  {r['path']}")
+    groups = {}
+    for r in recs:
+        if r["status"] != "live":
+            continue
+        for t in r["tags"]:
+            if t.startswith("project:"):
+                groups.setdefault(t, []).append((r, toks(r["desc"])))
+    dups = []
+    for t, items in groups.items():
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                x, y = items[i][1], items[j][1]
+                if x and y and len(x & y) / len(x | y) >= 0.6:
+                    dups.append((t, items[i][0], items[j][0], len(x & y) / len(x | y)))
+    print(f"## likely duplicates (same project, desc Jaccard ≥0.6): {len(dups)}")
+    for t, x, y, jac in dups[:a.limit]:
+        print(f"  {t} {jac:.2f}\n    {x['path']}\n    {y['path']}")
+    known = set()
+    for r in recs:
+        p = Path(r["path"])
+        known.update({r["name"].lower(), p.stem.lower(), p.stem.lower().replace("_", "-")})
+    from brainkit_config import hub_path
+    hub = hub_path() or BRAIN.parent
+    known.update(p.stem.lower() for p in hub.glob("*.md"))
+    broken = []
+    for r in recs:
+        if r["status"] != "live":
+            continue
+        p = Path(r["path"])
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            broken.append((r, "(file missing — reindex)"))
+            continue
+        text = re.sub(r"```.*?```|`[^`\n]*`", "", text, flags=re.S)
+        for m in re.finditer(r"\[\[([^\]|#]+)", text):
+            tgt = m.group(1).strip().lower()
+            tgt = re.sub(r"\.md$", "", tgt).split("/")[-1]
+            if tgt not in known and tgt.replace("_", "-") not in known:
+                broken.append((r, f"[[{m.group(1)}]]"))
+        for m in re.finditer(r"\]\(([^)\s]+)\)", text):
+            tgt = m.group(1).split("#")[0]
+            if not tgt or re.match(r"[a-z]+:", tgt) or tgt.startswith("/"):
+                continue
+            if not (p.parent / tgt).exists():
+                broken.append((r, f"({m.group(1)})"))
+    print(f"## broken links: {len(broken)}")
+    for r, l in broken[:a.limit]:
+        print(f"  {l}  in {r['path']}")
+    issues = len(nofm) + len(bad) + len(warns) + len(dups) + len(broken)
+    print(f"doctor: {len(recs)} docs, {issues} findings (report only)")
+    return 0
+
+
+def cmd_show(a):
+    target = a.target
+    p = Path(target).expanduser()
+    if not p.is_file():
+        cands = [r for r in load_index() if target in (r["id"], r["name"], Path(r["path"]).stem,
+                                                          Path(r["path"]).name)]
+        if not cands:
+            raise SystemExit(f"not found: {target} (use a path, id, name or file stem)")
+        p = Path(cands[0]["path"])
+    sys.stdout.write(p.read_text(encoding="utf-8", errors="replace"))
+    return 0
+
+
+def main(argv):
+    cmds = {"index", "doctor", "show"}
+    if argv and argv[0] in cmds:
+        import argparse
+        p = argparse.ArgumentParser(prog="memq " + argv[0])
+        if argv[0] == "index":
+            p.add_argument("--full", action="store_true")
+        elif argv[0] == "doctor":
+            p.add_argument("--limit", type=int, default=40)
+        else:
+            p.add_argument("target")
+        a = p.parse_args(argv[1:])
+        return {"index": cmd_index, "doctor": cmd_doctor, "show": cmd_show}[argv[0]](a)
+    a = parse_query_args(argv)
+    if a is None:
+        print(__doc__)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    return cmd_query(a)
+
+
+def parse_query_args(argv):
+    """Hand parser for the hot path (argparse costs ~10 ms of import on 3.14)."""
+    a = argparse_ns(project=None, kind=None, status="all", k=5, json=False, query=None)
+    it = iter(argv)
+    for x in it:
+        if x in ("--project", "--kind", "--status", "-k"):
+            v = next(it, None)
+            if v is None:
+                return None
+            setattr(a, x.lstrip("-"), int(v) if x == "-k" else v)
+        elif x == "--json":
+            a.json = True
+        elif x.startswith("-") or a.query is not None:
+            return None
+        else:
+            a.query = x
+    if a.query is None or a.status not in ("live", "all"):
+        return None
+    return a
+
+
+class argparse_ns:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

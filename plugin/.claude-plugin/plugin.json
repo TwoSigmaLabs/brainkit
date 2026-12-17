@@ -1,0 +1,18 @@
+{
+  "name": "brainkit",
+  "displayName": "brainkit",
+  "version": "0.2.0",
+  "description": "Shared memory + handoff kit for Claude Code and Codex: brain vault, memq search, safai / safai-resume / close-session, guard hooks",
+  "author": {
+    "name": "brainkit contributors"
+  },
+  "repository": "https://github.com/TwoSigmaLabs/brainkit",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "handoff",
+    "checkpoint",
+    "codex",
+    "hooks"
+  ]
+}

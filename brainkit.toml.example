@@ -1,0 +1,70 @@
+# brainkit.toml - everything that is specific to you lives here.
+# Location: ~/.config/brainkit/brainkit.toml (override with env BRAINKIT_CONFIG).
+# `brainkit install` writes this file once; after that it is yours to edit. Secrets never go here.
+
+[brain]
+path = "~/brain"          # shared memory folder; make it a private git repo
+hub = ""                  # optional folder whose subfolders are your repos (INDEX.md map,
+                          # open-items scan, anchor checks); "" = off, only the cwd repo is used
+max_threads = 30          # cap on live thread lines in now.md
+
+[git]
+protected_branches = ["main", "master", "develop", "release/*"]  # guard hooks refuse direct pushes
+allowed_owners = []       # GitHub owners/orgs agents may write to with gh; [] = no check
+require_issue_ref = false # commit messages must contain #N or [no-issue: ...]
+backup_remote = "origin"  # remote that `brainkit backup` pushes the brain to
+# repo_aliases = { api = "you/api-server" }   # short names for anchors like api#12
+# simplify_hint = false   # hooks: suggest /simplify after large diffs
+
+[tracker]
+kind = "none"             # none | custom (custom = your own hook text; no adapter ships)
+# id_prefix = ""          # word before tracker ids in handoffs (e.g. "Ticket #12") that anchor checks skip
+# mcp_name = ""           # MCP server the skills call for tracking, if you wire one
+
+[board]                   # optional: GitHub Projects board for new issues (used by hooks)
+enabled = false
+owner = ""
+project = 0
+status_field = ""
+default_option = ""
+exempt_repos = []
+# project_id = ""         # Projects node id (PVT_...), needed to set the status field
+
+[secrets]
+keychain_service = "brainkit"  # macOS Keychain service / libsecret attribute / file-store folder
+
+[notify]
+desktop = true
+ntfy_keychain_account = "ntfy-topic"   # phone push topic, read from the secret store, never this file
+quiet_hours = ["23:00", "08:00"]
+# ntfy_server = "https://ntfy.sh"
+
+[context]
+warn_pct = 70             # context-window warning: suggest /safai
+critical_pct = 80
+
+[hooks]                   # every switch is optional; values shown are the defaults
+# guard_bash = true
+# guard_commit = true
+# guard_gh = true
+# guard_worktree = true
+# guard_files = true
+# size_guard = true
+# milestone = true
+# prompt_router = true
+# ctx_guard = true
+# artifact_capture = true
+# audit_log = false
+# backup_transcript = false
+# milestone_commands = ["gh pr merge", "gcloud run services update-traffic"]  # commands that count as a milestone
+# memory_max_bytes = 12288  # size guard for MEMORY.md
+# memory_max_lines = 150
+# now_max_bytes = 6144      # size guard for now.md
+
+[codex]
+enabled = true            # link Codex skills and add the AGENTS.md block when ~/.codex exists
+
+[index]
+include_claude_memory = true   # memq also indexes ~/.claude/projects/*/memory/*.md
+# ignore = ["big-dump/*"]      # extra globs (relative to the brain) memq skips
+# project_aliases = { my_long_repo_name = "short" }   # repo dir -> vocab project tag

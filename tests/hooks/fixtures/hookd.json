@@ -1,0 +1,410 @@
+{
+ "script": "hookd.sh",
+ "cases": [
+  {
+   "name": "prompt: session state keeps status, task, title, turn_started, branch",
+   "args": [
+    "prompt"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s1",
+    "cwd": "@MAIN@",
+    "prompt": "fix the | login\nbug please"
+   },
+   "check": "F=$T/home/.brainkit/state/sessions/s1.json; jq -e '.status==\"working\" and .task==\"fix the | login bug please\" and .title==\"fix the | login bug please\" and .turn_started>0 and .branch==\"main\" and (has(\"session_id\") and has(\"cwd\") and has(\"last\") and has(\"msg\") and has(\"ts\"))' $F"
+  },
+  {
+   "name": "notify permission_prompt (present, daytime): needs_attention, sound only path",
+   "args": [
+    "notify"
+   ],
+   "expect": "text",
+   "match": "cat=A .*phone=none",
+   "env": {
+    "NOTIFY_HOUR": "12"
+   },
+   "setup": "touch $T/home/.brainkit/state/present",
+   "input": {
+    "session_id": "s1",
+    "cwd": "@MAIN@",
+    "notification_type": "permission_prompt",
+    "message": "Claude needs your permission to use Bash"
+   },
+   "check": "jq -e '.status==\"needs_attention\" and (.msg|test(\"permission\")) and .task==\"fix the | login bug please\"' $T/home/.brainkit/state/sessions/s1.json"
+  },
+  {
+   "name": "notify idle_prompt: no notification",
+   "args": [
+    "notify"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s1",
+    "cwd": "@MAIN@",
+    "notification_type": "idle_prompt",
+    "message": "x"
+   }
+  },
+  {
+   "name": "notify agent_completed -> C",
+   "args": [
+    "notify"
+   ],
+   "expect": "text",
+   "match": "cat=C .*DONE",
+   "input": {
+    "session_id": "s1b",
+    "cwd": "@MAIN@",
+    "notification_type": "agent_completed",
+    "message": "Workflow finished"
+   }
+  },
+  {
+   "name": "stop after short turn: silent, status waiting_for_you",
+   "args": [
+    "stop"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s1",
+    "cwd": "@MAIN@",
+    "last_assistant_message": "Done. Fixed it."
+   },
+   "check": "jq -e '.status==\"waiting_for_you\" and .last==\"Done. Fixed it.\"' $T/home/.brainkit/state/sessions/s1.json"
+  },
+  {
+   "name": "stop after 42 min turn: C banner, phone when away",
+   "args": [
+    "stop"
+   ],
+   "expect": "text",
+   "match": "cat=C .*phone=(ntfy|skip-no-topic) title=DONE 42m · repo \\(main\\)",
+   "env": {
+    "NOTIFY_HOUR": "12"
+   },
+   "setup": "rm -f $T/home/.brainkit/state/present; jq '.turn_started = (now|floor) - 2520' $T/home/.brainkit/state/sessions/s1.json > x && mv x $T/home/.brainkit/state/sessions/s1.json",
+   "input": {
+    "session_id": "s1",
+    "cwd": "@MAIN@",
+    "last_assistant_message": "All 21 tasks done."
+   }
+  },
+  {
+   "name": "stopfail: D, status needs_attention, phone (topic in OS-store stub)",
+   "args": [
+    "stopfail"
+   ],
+   "expect": "text",
+   "match": "cat=D .*phone=ntfy title=FAILED rate_limit",
+   "setup": "echo topic-x > $T/topic",
+   "input": {
+    "session_id": "s2",
+    "cwd": "@FEAT@",
+    "error_type": "rate_limit",
+    "error_message": "429 too many"
+   },
+   "check": "jq -e '.status==\"needs_attention\" and (.msg|test(\"rate_limit\"))' $T/home/.brainkit/state/sessions/s2.json && rm -f $T/topic"
+  },
+  {
+   "name": "stopfail with no ntfy topic: skipped + one log line",
+   "args": [
+    "stopfail"
+   ],
+   "expect": "text",
+   "match": "phone=skip-no-topic",
+   "input": {
+    "session_id": "s3",
+    "cwd": "@FEAT@",
+    "error_type": "overloaded",
+    "error_message": "529"
+   },
+   "check": "grep -c 'ntfy skipped' $T/home/.brainkit/logs/notify.log"
+  },
+  {
+   "name": "denied: denials.jsonl record + B",
+   "args": [
+    "denied"
+   ],
+   "expect": "text",
+   "match": "cat=B .*DENIED",
+   "input": {
+    "session_id": "s4",
+    "cwd": "@FEAT@",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "gcloud run deploy x --region us-east1"
+    },
+    "reason": "auto mode: production deploy"
+   },
+   "check": "tail -1 $T/home/.brainkit/logs/denials.jsonl | jq -e '.sid==\"s4\" and .tool==\"Bash\" and (.input|test(\"gcloud run deploy\")) and .reason==\"auto mode: production deploy\" and (.ts|length>0) and (.cwd|length>0)'"
+  },
+  {
+   "name": "denied again within 10 min: deduped",
+   "args": [
+    "denied"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s4",
+    "cwd": "@FEAT@",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "x"
+    },
+    "reason": "r"
+   },
+   "check": "[ $(wc -l < $T/home/.brainkit/logs/denials.jsonl) -eq 2 ]"
+  },
+  {
+   "name": "start (clear): LATEST checkpoint pointer + handoff + summary + now.md",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "Resume pointer: .*checkpoints/LATEST/.*json",
+   "setup": "mkdir -p $T/brain/checkpoints/LATEST && S=$(printf %s \"$MAIN\" | sed 's/[^A-Za-z0-9]/-/g') && echo '{\"handoff\":\"continue task 7\",\"summary\":\"6 of 21 done\"}' > $T/brain/checkpoints/LATEST/$S.json",
+   "input": {
+    "session_id": "s5",
+    "cwd": "@MAIN@",
+    "source": "clear"
+   },
+   "check": "echo \"$OUT\" | jq -e '.hookSpecificOutput.hookEventName==\"SessionStart\" and (.hookSpecificOutput.additionalContext|test(\"Handoff: continue task 7\") and test(\"Summary: 6 of 21\") and test(\"Open threads: .*brain/now.md\"))'"
+  },
+  {
+   "name": "start (compact) in a worktree: canonical repo slug used",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "LATEST/.*hub-repo\\.json",
+   "setup": "S=$(cd $MAIN && pwd -P | sed 's/[^A-Za-z0-9]/-/g') && echo '{\"handoff\":\"wt\"}' > $T/brain/checkpoints/LATEST/$S.json",
+   "input": {
+    "session_id": "s6",
+    "cwd": "@WT@",
+    "source": "compact"
+   }
+  },
+  {
+   "name": "start (clear) no LATEST: newest safai_checkpoint md",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "safai_checkpoint_2026-10-07_b\\.md",
+   "setup": "S=$(printf %s \"$FEAT\" | sed 's/[^A-Za-z0-9]/-/g') && mkdir -p $T/home/.claude/projects/$S/memory && touch -t 202610010000 $T/home/.claude/projects/$S/memory/safai_checkpoint_2026-10-01_a.md && touch $T/home/.claude/projects/$S/memory/safai_checkpoint_2026-10-07_b.md",
+   "input": {
+    "session_id": "s7",
+    "cwd": "@FEAT@",
+    "source": "clear"
+   }
+  },
+  {
+   "name": "start (clear) nothing found: still points at now.md",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "none found.*Open threads",
+   "input": {
+    "session_id": "s8",
+    "cwd": "@T@",
+    "source": "clear"
+   }
+  },
+  {
+   "name": "start (startup): no context",
+   "args": [
+    "start"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s9",
+    "cwd": "@MAIN@",
+    "source": "startup"
+   }
+  },
+  {
+   "name": "end removes session state",
+   "args": [
+    "end"
+   ],
+   "expect": "none",
+   "input": {
+    "session_id": "s1"
+   },
+   "check": "[ ! -f $T/home/.brainkit/state/sessions/s1.json ]"
+  },
+  {
+   "name": "artifact event delegates to artifact-capture",
+   "args": [
+    "artifact"
+   ],
+   "expect": "none",
+   "setup": "printf '<title>Hookd Art</title>' > $T/ha.html",
+   "input": {
+    "session_id": "s10",
+    "cwd": "@MAIN@",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "file_path": "@T@/ha.html"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/HOOKD1",
+     "title": "Hookd Art"
+    }
+   },
+   "check": "[ -f $T/brain/artifacts/hookd-art/index.html ]"
+  },
+  {
+   "name": "A-late: away + still unanswered after delay -> phone",
+   "args": [
+    "notify"
+   ],
+   "expect": "any",
+   "env": {
+    "HOOKD_LATE_SECS": "1",
+    "NOTIFY_HOUR": "12"
+   },
+   "setup": "rm -f $T/home/.brainkit/state/present",
+   "input": {
+    "session_id": "s11",
+    "cwd": "@MAIN@",
+    "notification_type": "permission_prompt",
+    "message": "need ok"
+   },
+   "check": "sleep 3; grep -q 'A-late s11' $T/home/.brainkit/logs/notify.log"
+  },
+  {
+   "name": "None path: missing session_id -> silent, no file",
+   "args": [
+    "prompt"
+   ],
+   "expect": "none",
+   "input": {
+    "cwd": "@MAIN@",
+    "prompt": "x"
+   },
+   "check": "[ ! -f $T/home/.brainkit/state/sessions/.json ]"
+  },
+  {
+   "name": "start (clear): this session's sid pointer injected first, even with two live threads",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "Resume pointer \\(this session\\): .*sid-sidAAAA1\\.json",
+   "setup": "R=$(cd $TMPL && pwd -P); rm -rf $T/brain/threads; rm -f $T/brain/checkpoints/LATEST/sid-*.json; mkdir -p $T/brain/checkpoints/LATEST $T/brain/threads/{t--one,t--two}; for n in one two; do printf -- \"---\\nname: t--$n\\nstatus: live\\ncwd: $R\\n---\\nbody\\n\" > $T/brain/threads/t--$n/handoff.md; done; echo '{\"thread\":\"t--two\",\"handoff\":\"SID handoff two\",\"summary\":\"sid summary\",\"status\":\"active\"}' > $T/brain/checkpoints/LATEST/sid-sidAAAA1.json; S=$(cd $TMPL && pwd -P | sed \"s/[^A-Za-z0-9]/-/g\"); echo '{\"thread\":\"t--one\",\"handoff\":\"CWD handoff\"}' > $T/brain/checkpoints/LATEST/$S.json",
+   "input": {
+    "session_id": "sidAAAA1-rest",
+    "cwd": "@TMPL@",
+    "source": "clear"
+   },
+   "check": "echo \"$OUT\" | jq -e '.hookSpecificOutput.additionalContext|test(\"Handoff: SID handoff two\") and test(\"Summary: sid summary\") and test(\"Open threads: .*now.md\") and (test(\"CWD handoff\")|not)'"
+  },
+  {
+   "name": "start (clear): no sid pointer + two live threads in cwd -> list, not a pointer",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "Several live threads in this folder",
+   "setup": "R=$(cd $TMPL && pwd -P); rm -rf $T/brain/threads; rm -f $T/brain/checkpoints/LATEST/sid-*.json; mkdir -p $T/brain/checkpoints/LATEST $T/brain/threads/{t--one,t--two}; for n in one two; do printf -- \"---\\nname: t--$n\\nstatus: live\\ncwd: $R\\n---\\nbody\\n\" > $T/brain/threads/t--$n/handoff.md; done; S=$(cd $TMPL && pwd -P | sed \"s/[^A-Za-z0-9]/-/g\"); echo '{\"thread\":\"t--one\",\"handoff\":\"CWD handoff\"}' > $T/brain/checkpoints/LATEST/$S.json",
+   "input": {
+    "session_id": "sidBBBB2-rest",
+    "cwd": "@TMPL@",
+    "source": "clear"
+   },
+   "check": "echo \"$OUT\" | jq -e '.hookSpecificOutput.additionalContext|test(\"t--one\\nt--two\") and test(\"/safai-resume <name>\") and test(\"Open threads: .*now.md\") and (test(\"Resume pointer\")|not) and (test(\"CWD handoff\")|not)'"
+  },
+  {
+   "name": "start (clear): no sid pointer + one live thread -> cwd pointer",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "Resume pointer: .*LATEST/.*json",
+   "setup": "R=$(cd $TMPL && pwd -P); rm -rf $T/brain/threads; rm -f $T/brain/checkpoints/LATEST/sid-*.json; mkdir -p $T/brain/checkpoints/LATEST $T/brain/threads/{t--one,t--two}; for n in one two; do printf -- \"---\\nname: t--$n\\nstatus: live\\ncwd: $R\\n---\\nbody\\n\" > $T/brain/threads/t--$n/handoff.md; done; rm -rf $T/brain/threads/t--two; S=$(cd $TMPL && pwd -P | sed \"s/[^A-Za-z0-9]/-/g\"); echo '{\"thread\":\"t--one\",\"handoff\":\"CWD handoff\"}' > $T/brain/checkpoints/LATEST/$S.json",
+   "input": {
+    "session_id": "sidCCCC3-rest",
+    "cwd": "@TMPL@",
+    "source": "clear"
+   },
+   "check": "echo \"$OUT\" | jq -e '.hookSpecificOutput.additionalContext|test(\"Handoff: CWD handoff\") and (test(\"this session\")|not) and test(\"Open threads\")'"
+  },
+  {
+   "name": "start (startup) with sid pointer present: still nothing injected",
+   "args": [
+    "start"
+   ],
+   "expect": "none",
+   "setup": "echo '{\"thread\":\"t--two\",\"handoff\":\"SID handoff two\",\"summary\":\"sid summary\",\"status\":\"active\"}' > $T/brain/checkpoints/LATEST/sid-sidAAAA1.json; ",
+   "input": {
+    "session_id": "sidAAAA1-rest",
+    "cwd": "@TMPL@",
+    "source": "startup"
+   }
+  },
+  {
+   "name": "start (startup) with no config file: one 'brainkit init' hint",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "brainkit init",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/missing.toml"
+   },
+   "input": {
+    "session_id": "nocfg1",
+    "cwd": "@MAIN@",
+    "source": "startup"
+   }
+  },
+  {
+   "name": "start (startup) with no config file: hint only once per session",
+   "args": [
+    "start"
+   ],
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/missing.toml"
+   },
+   "input": {
+    "session_id": "nocfg1",
+    "cwd": "@MAIN@",
+    "source": "startup"
+   }
+  },
+  {
+   "name": "start (clear): include_claude_memory=false skips the auto-memory fallback",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "none found",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "input": {
+    "session_id": "s7b",
+    "cwd": "@FEAT@",
+    "source": "clear"
+   }
+  },
+  {
+   "name": "start (clear): brain path comes from config, not a hard-coded default",
+   "args": [
+    "start"
+   ],
+   "expect": "context",
+   "match": "Open threads: .*/brain/now.md",
+   "input": {
+    "session_id": "s8b",
+    "cwd": "@T@",
+    "source": "clear"
+   },
+   "check": "echo \"$OUT\" | grep -q \"$T\""
+  }
+ ]
+}

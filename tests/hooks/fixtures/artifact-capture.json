@@ -1,0 +1,137 @@
+{
+ "script": "artifact-capture.sh",
+ "cases": [
+  {
+   "name": "publish (real tool_response shape): copy + meta + INDEX + log",
+   "expect": "none",
+   "setup": "printf '<html><title>Shared Memory Audit</title>v1</html>' > $T/audit.html",
+   "input": {
+    "session_id": "sid-a",
+    "cwd": "/home/me/work hub",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "file_path": "@T@/audit.html",
+     "icon": "clipboard",
+     "label": "v1"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/AbCdEf1234567890",
+     "path": "@T@/audit.html",
+     "title": "Shared Memory Audit",
+     "updated": false
+    }
+   },
+   "check": "D=$T/brain/artifacts/shared-memory-audit; grep -q v1 $D/index.html && jq -e '.url==\"https://claude.ai/artifact/AbCdEf1234567890\" and .title==\"Shared Memory Audit\" and .account==\"\" and .project==\"work hub\" and .session==\"sid-a\" and .share_state==\"private\" and (.created|length>0) and (.source|test(\"audit.html\"))' $D/meta.json && grep -q 'shared-memory-audit/index.html' $T/brain/artifacts/INDEX.md && tail -1 $T/home/.brainkit/logs/artifacts.jsonl | jq -e '.slug==\"shared-memory-audit\"'"
+  },
+  {
+   "name": "republish same URL with new title: same slug, created kept, one INDEX line",
+   "expect": "none",
+   "setup": "cp $T/brain/artifacts/shared-memory-audit/meta.json $T/meta0.json; sleep 1; printf '<html>v2</html>' > $T/audit.html",
+   "input": {
+    "session_id": "sid-b",
+    "cwd": "/w/x",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "file_path": "@T@/audit.html"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/AbCdEf1234567890",
+     "title": "Memory Audit v2",
+     "updated": true
+    }
+   },
+   "check": "D=$T/brain/artifacts/shared-memory-audit; grep -q v2 $D/index.html && [ \"$(jq -r .created $D/meta.json)\" = \"$(jq -r .created $T/meta0.json)\" ] && [ $(grep -c 'shared-memory-audit/' $T/brain/artifacts/INDEX.md) -eq 1 ] && [ $(ls $T/brain/artifacts | grep -vc INDEX.md) -eq 1 ]"
+  },
+  {
+   "name": "text-only tool_output: URL parsed, title from <title>",
+   "expect": "none",
+   "setup": "printf '<title>Cost Board</title>' > $T/cost.html",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w/y",
+    "tool_input": {
+     "file_path": "@T@/cost.html"
+    },
+    "tool_output": "Published @T@/cost.html at https://claude.ai/artifact/AbC123xyz (Version 1)"
+   },
+   "check": "jq -e '.url==\"https://claude.ai/artifact/AbC123xyz\"' $T/brain/artifacts/cost-board/meta.json"
+  },
+  {
+   "name": "read action ignored",
+   "expect": "none",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w",
+    "tool_input": {
+     "action": "read",
+     "url": "https://claude.ai/artifact/Q"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/Q"
+    }
+   },
+   "check": "[ $(wc -l < $T/home/.brainkit/logs/artifacts.jsonl) -eq 3 ]"
+  },
+  {
+   "name": "asset upload ignored",
+   "expect": "none",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w",
+    "tool_input": {
+     "asset": true,
+     "file_path": "@T@/cost.html",
+     "url": "https://claude.ai/artifact/Q"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/Q"
+    }
+   },
+   "check": "[ $(wc -l < $T/home/.brainkit/logs/artifacts.jsonl) -eq 3 ]"
+  },
+  {
+   "name": "None path: source file missing -> nothing written",
+   "expect": "none",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w",
+    "tool_input": {
+     "file_path": "/nope/x.html"
+    },
+    "tool_response": {
+     "url": "https://claude.ai/artifact/Z"
+    }
+   },
+   "check": "[ ! -d $T/brain/artifacts/x ] && [ $(wc -l < $T/home/.brainkit/logs/artifacts.jsonl) -eq 3 ]"
+  },
+  {
+   "name": "None path: no URL anywhere -> nothing written",
+   "expect": "none",
+   "setup": "echo hi > $T/nourl.html",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w",
+    "tool_input": {
+     "file_path": "@T@/nourl.html"
+    },
+    "tool_response": {
+     "title": "t"
+    }
+   },
+   "check": "[ $(wc -l < $T/home/.brainkit/logs/artifacts.jsonl) -eq 3 ]"
+  },
+  {
+   "name": "None path: tool_response null -> nothing written",
+   "expect": "none",
+   "input": {
+    "session_id": "s",
+    "cwd": "/w",
+    "tool_input": {
+     "file_path": "@T@/nourl.html"
+    },
+    "tool_response": null
+   },
+   "check": "[ $(wc -l < $T/home/.brainkit/logs/artifacts.jsonl) -eq 3 ]"
+  }
+ ]
+}

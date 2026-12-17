@@ -1,0 +1,288 @@
+{
+ "script": "guard-files.sh",
+ "cases": [
+  {
+   "name": "t_safety protect: .env denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/.env",
+     "content": "x"
+    }
+   }
+  },
+  {
+   "name": ".env.example denied (strict .env*)",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "/r/.env.example",
+     "new_string": "A=1"
+    }
+   }
+  },
+  {
+   "name": ".env.production via MultiEdit denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "MultiEdit",
+    "tool_input": {
+     "file_path": "/r/app/.env.production",
+     "edits": [
+      {
+       "old_string": "a",
+       "new_string": "b"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "t_safety protect FP: docs/service-account-setup.md allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/docs/service-account-setup.md",
+     "content": "How to make a service account"
+    }
+   }
+  },
+  {
+   "name": "t_safety protect FP: id_rsa.pub allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/x/.ssh/id_rsa.pub",
+     "content": "ssh-rsa AAAA"
+    }
+   }
+  },
+  {
+   "name": "id_ed25519 denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/x/.ssh/id_ed25519",
+     "content": "k"
+    }
+   }
+  },
+  {
+   "name": "prod-service-account.json denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/prod-service-account.json",
+     "content": "{}"
+    }
+   }
+  },
+  {
+   "name": "credentials.json denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/credentials.json",
+     "content": "{}"
+    }
+   }
+  },
+  {
+   "name": "NotebookEdit on ok path allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "NotebookEdit",
+    "tool_input": {
+     "notebook_path": "/r/a.ipynb",
+     "new_source": "print(1)"
+    }
+   }
+  },
+  {
+   "name": "t_safety secret: quoted API_KEY denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/a.py",
+     "content": "API_KEY=\"abcdefghijklmnop1234\""
+    }
+   }
+  },
+  {
+   "name": "t_safety secret MISS: unquoted API_KEY denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/a.sh",
+     "content": "API_KEY=abcdefghijklmnop1234"
+    }
+   }
+  },
+  {
+   "name": "t_safety secret MISS: raw sk-ant denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/a.py",
+     "content": "key = \"sk-ant-api03-abcdefghijklmnopqrstuvwxyz\""
+    }
+   }
+  },
+  {
+   "name": "t_safety secret MISS: raw AIza denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/a.py",
+     "content": "k = \"AIzaSyAabcdefghijklmnopqrstuvwxyz123456\""
+    }
+   }
+  },
+  {
+   "name": "t_safety secret FP: test fixture allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/t.py",
+     "content": "API_KEY=\"test_dummy_value_1234\""
+    }
+   }
+  },
+  {
+   "name": "t_safety secret FP: ${{ secrets.X }} allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/ci.yml",
+     "content": "API_KEY: \"${{ secrets.FOO_BAR_BAZ_QUX }}\""
+    }
+   }
+  },
+  {
+   "name": "MultiEdit edits[] secret denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "MultiEdit",
+    "tool_input": {
+     "file_path": "/r/a.ts",
+     "edits": [
+      {
+       "old_string": "a",
+       "new_string": "const t = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "private key block denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/k.txt",
+     "content": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc"
+    }
+   }
+  },
+  {
+   "name": "mongodb URI with password denied",
+   "expect": "deny",
+   "input": {
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "/r/cfg.py",
+     "new_string": "URI = 'mongodb+srv://app:S3cretPassw0rd@cluster0.x.mongodb.net/db'"
+    }
+   }
+  },
+  {
+   "name": "mongodb URI with ${PASS} allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "/r/cfg.py",
+     "new_string": "URI = f'mongodb+srv://app:${PASS}@cluster0.x.mongodb.net/db'"
+    }
+   }
+  },
+  {
+   "name": "os.environ lookup allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "/r/cfg.py",
+     "new_string": "api_key = os.environ['GEMINI_API_KEY']"
+    }
+   }
+  },
+  {
+   "name": "max_tokens number allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "/r/cfg.py",
+     "new_string": "max_tokens = 128000\ntoken_budget = 4096"
+    }
+   }
+  },
+  {
+   "name": "word 'task-' not an sk- key",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/n.md",
+     "content": "see task-abcdefghijklmnopqrstuvwxyz0123 for details"
+    }
+   }
+  },
+  {
+   "name": "plain code allowed",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "/r/a.py",
+     "content": "def f():\n    return 1\n"
+    }
+   }
+  },
+  {
+   "name": "None path: missing tool_input -> silent",
+   "expect": "none",
+   "input": {
+    "tool_name": "Write"
+   }
+  },
+  {
+   "name": "None path: edits with non-dict entries -> no crash",
+   "expect": "none",
+   "input": {
+    "tool_input": {
+     "file_path": "/r/a.py",
+     "edits": [
+      "x",
+      null
+     ]
+    }
+   }
+  }
+ ]
+}

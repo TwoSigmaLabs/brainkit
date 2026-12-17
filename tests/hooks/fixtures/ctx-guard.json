@@ -1,0 +1,15 @@
+{"script": "ctx-guard.sh", "cases": [
+ {"name": "no bridge file: silent", "expect": "none", "input": {"session_id": "c0"}},
+ {"name": "50%: silent", "expect": "none", "setup": "echo \"{\\\"used_pct\\\":50,\\\"timestamp\\\":$(date +%s)}\" > $T/bridge/claude-ctx-c1.json", "input": {"session_id": "c1"}},
+ {"name": "72%: WARNING with PostToolBatch event name", "expect": "context", "match": "\"hookEventName\":\"PostToolBatch\".*CONTEXT WARNING: 72%", "setup": "echo \"{\\\"used_pct\\\":72,\\\"timestamp\\\":$(date +%s)}\" > $T/bridge/claude-ctx-c1.json", "input": {"session_id": "c1"}},
+ {"name": "72% again: debounced (2)", "expect": "none", "input": {"session_id": "c1"}},
+ {"name": "72% again: debounced (3)", "expect": "none", "input": {"session_id": "c1"}},
+ {"name": "72% again: debounced (4)", "expect": "none", "input": {"session_id": "c1"}},
+ {"name": "72% again: debounced (5)", "expect": "none", "input": {"session_id": "c1"}},
+ {"name": "72% 6th batch: re-warns", "expect": "context", "match": "WARNING", "input": {"session_id": "c1"}},
+ {"name": "83%: CRITICAL immediately + notify E once", "expect": "context", "match": "CONTEXT CRITICAL: 83%.*run /safai now|Run /safai now", "setup": "echo \"{\\\"used_pct\\\":83,\\\"timestamp\\\":$(date +%s)}\" > $T/bridge/claude-ctx-c1.json", "input": {"session_id": "c1"}, "check": "sleep 1; [ -f $T/home/.brainkit/state/ctx/c1.notified ] && grep -q ' E c1 ' $T/home/.brainkit/logs/notify.log"},
+ {"name": "PostToolUse fallback event name honoured", "args": ["PostToolUse"], "expect": "context", "match": "\"hookEventName\":\"PostToolUse\"", "setup": "echo \"{\\\"used_pct\\\":90,\\\"timestamp\\\":$(date +%s)}\" > $T/bridge/claude-ctx-c2.json", "input": {"session_id": "c2"}},
+ {"name": "stale bridge (>10 min old): silent", "expect": "none", "setup": "echo '{\"used_pct\":95,\"timestamp\":1000}' > $T/bridge/claude-ctx-c3.json", "input": {"session_id": "c3"}},
+ {"name": "subagent at 90%: silent (the number is the main session's)", "expect": "none", "setup": "echo \"{\\\"used_pct\\\":90,\\\"timestamp\\\":$(date +%s)}\" > $T/bridge/claude-ctx-c4.json", "input": {"session_id": "c4", "agent_id": "a1", "agent_type": "general-purpose"}, "check": "[ ! -f $T/home/.brainkit/state/ctx/c4 ]"},
+ {"name": "main session still warned after its subagent was skipped", "expect": "context", "match": "CRITICAL: 90%", "input": {"session_id": "c4"}}
+]}

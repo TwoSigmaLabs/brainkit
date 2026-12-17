@@ -1,0 +1,85 @@
+{
+ "script": "audit-log.sh",
+ "cases": [
+  {
+   "name": "redacts token=, Bearer, --password, URI creds, raw keys; records sid+cwd",
+   "expect": "none",
+   "input": {
+    "session_id": "a1",
+    "cwd": "/w/api",
+    "tool_input": {
+     "command": "GITHUB_TOKEN=tok_9f8e7d6c5b curl -H 'Authorization: Bearer abcdef123456789' --password hunter2xyz mongodb+srv://u:pw12345@h/db sk-ant-api03-zzzzzzzzzzzz API_KEY=\"q1w2e3r4t5y6\""
+    }
+   },
+   "check": "L=$(tail -1 $T/home/.brainkit/logs/command-audit.jsonl); echo \"$L\" | jq -e '.sid==\"a1\" and .cwd==\"/w/api\" and (.ts|length>0)' && ! echo \"$L\" | grep -qE 'tok_9f8e|abcdef1234|hunter2|pw12345|zzzzzzzz|q1w2e3'"
+  },
+  {
+   "name": "caps cmd at 500 chars",
+   "expect": "none",
+   "setup": "printf -v LONG '%*s' 900 ''; true",
+   "input": {
+    "session_id": "a2",
+    "cwd": "/w",
+    "tool_input": {
+     "command": "echo AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+   },
+   "check": "[ $(tail -1 $T/home/.brainkit/logs/command-audit.jsonl | jq -r '.cmd|length') -eq 500 ]"
+  },
+  {
+   "name": "plain command kept verbatim",
+   "expect": "none",
+   "input": {
+    "session_id": "a3",
+    "cwd": "/w",
+    "tool_input": {
+     "command": "git status && ls -la"
+    }
+   },
+   "check": "tail -1 $T/home/.brainkit/logs/command-audit.jsonl | jq -e '.cmd==\"git status && ls -la\"'"
+  },
+  {
+   "name": "rotates past the size cap (gz, keeps generations)",
+   "expect": "none",
+   "env": {
+    "AUDIT_MAX_BYTES": "100"
+   },
+   "input": {
+    "session_id": "a4",
+    "cwd": "/w",
+    "tool_input": {
+     "command": "echo rotate"
+    }
+   },
+   "check": "[ -f $T/home/.brainkit/logs/command-audit.jsonl.1.gz ] && [ ! -f $T/home/.brainkit/logs/command-audit.jsonl ] && gzip -dc $T/home/.brainkit/logs/command-audit.jsonl.1.gz | grep -q rotate"
+  },
+  {
+   "name": "never writes the old command-audit.log",
+   "expect": "none",
+   "input": {
+    "session_id": "a5",
+    "cwd": "/w",
+    "tool_input": {
+     "command": "true"
+    }
+   },
+   "check": "[ ! -e $T/home/command-audit.log ]"
+  },
+  {
+   "name": "default config (audit_log=false): nothing written",
+   "expect": "none",
+   "env": {
+    "BRAINKIT_CONFIG": "@T@/min.toml"
+   },
+   "setup": "rm -f $T/home/.brainkit/logs/command-audit.jsonl",
+   "input": {
+    "session_id": "a6",
+    "cwd": "/w",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "check": "[ ! -e $T/home/.brainkit/logs/command-audit.jsonl ]"
+  }
+ ]
+}

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Model-routing report and ledger. Read by /close-session (step 2b) and <brain>/routing.md.
+
+  routing-report <sid>        what each loop of a session ran on (model, effort, tokens, cost) + Sonnet what-if
+  routing-report --add        append verdict rows (JSON lines on stdin) to <brain>/routing/ledger.jsonl
+  routing-report --summary    verdicts per (kind, model); flags rule changes the evidence supports
+"""
+import collections, glob, json, os, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'lib'))
+from brainkit_config import brain_path  # noqa: E402
+
+LEDGER = os.environ.get('ROUTING_LEDGER') or str(brain_path() / 'routing' / 'ledger.jsonl')
+
+# $/MTok: input, output, cache read. Writes are 1.25x input (5m), 2x (1h).
+# Source: Anthropic's public price list, October 2026. Re-check when a model ships.
+# ponytail: Haiku's >100K-prompt card ($0.50/$2.50) ignored; subagent prompts sit under it.
+PRICE = {
+    'fable': (10, 50, 0.25),
+    'opus': (4, 20, 0.20), 'sonnet': (2, 10, 0.20), 'haiku': (0.10, 0.50, 0.01),
+}
+KINDS = ['mechanical-edit', 'search-summarise', 'web-fetch', 'research', 'code-build', 'test-fix',
+         'code-review', 'debug', 'architecture', 'security-privacy', 'migration', 'docs-writing',
+         'judge-verify', 'plan-route']
+VERDICTS = {'right', 'down', 'up'}  # down = a cheaper model/effort would have done it; up = this one fell short
+
+
+def tier(model):
+    return next((t for t in PRICE if t in (model or '')), None)
+
+
+def cost(model, u):
+    p = PRICE.get(tier(model))
+    if not p:
+        return 0.0
+    cc = u.get('cache_creation') or {}
+    w5, w1 = cc.get('ephemeral_5m_input_tokens', 0), cc.get('ephemeral_1h_input_tokens', 0)
+    if not cc:
+        w5 = u.get('cache_creation_input_tokens', 0)
+    return (u.get('input_tokens', 0) * p[0] + w5 * p[0] * 1.25 + w1 * p[0] * 2
+            + u.get('cache_read_input_tokens', 0) * p[2] + u.get('output_tokens', 0) * p[1]) / 1e6
+
+
+def loop_stats(path):
+    """One transcript file: model(s), effort, output tokens, cost, minutes."""
+    seen, models, efforts, out, usd, ts = set(), collections.Counter(), collections.Counter(), 0, 0.0, []
+    sonnet_usd = 0.0
+    for line in open(path, errors='replace'):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get('timestamp'):
+            ts.append(r['timestamp'])
+        if r.get('type') == 'api-request':
+            e = ((r.get('params') or {}).get('output_config') or {}).get('effort')
+            if e:
+                efforts[e] += 1
+        m = r.get('message') or {}
+        if r.get('type') != 'assistant' or not m.get('usage') or m.get('id') in seen:
+            continue
+        seen.add(m.get('id'))  # one row per content block; usage repeats
+        if m.get('model') != '<synthetic>':
+            models[m.get('model')] += 1
+        out += m['usage'].get('output_tokens', 0)
+        usd += cost(m.get('model'), m['usage'])
+        sonnet_usd += min(cost(m.get('model'), m['usage']), cost('sonnet', m['usage']))  # never a what-if upgrade
+    mins = 0
+    if len(ts) > 1:
+        f = lambda s: time.mktime(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S'))
+        mins = round((f(max(ts)) - f(min(ts))) / 60)
+    return {'model': ','.join(m for m, _ in models.most_common() if m) or '?',
+            'effort': efforts.most_common(1)[0][0] if efforts else '?',
+            'turns': len(seen), 'out': out, 'usd': round(usd, 3), 'if_sonnet': round(sonnet_usd, 3), 'min': mins}
+
+
+def report(sid, as_json):
+    mains = [p for p in glob.glob(os.path.expanduser(f'~/.claude/projects/*/{sid}*.jsonl'))]
+    if not mains:
+        sys.exit(f'no transcript for session {sid}')
+    main = mains[0]
+    rows = [{'agent': 'main', 'type': 'main loop', 'desc': '', 'explicit': True, **loop_stats(main)}]
+    for f in sorted(glob.glob(main[:-6] + '/subagents/agent-*.jsonl')):
+        meta = {}
+        try:
+            meta = json.load(open(f[:-6] + '.meta.json'))
+        except (OSError, ValueError):
+            pass
+        rows.append({'agent': os.path.basename(f)[6:18], 'type': meta.get('agentType', '?'),
+                     'desc': meta.get('description', ''), 'explicit': not meta.get('launchedWithDefaults'),
+                     **loop_stats(f)})
+    if as_json:
+        for r in rows:
+            print(json.dumps(r))
+        return
+    print(f'{"agent":13} {"type":20} {"model":20} {"effort":7} {"turns":>5} {"out_k":>6} {"$":>7} {"$sonnet":>8} {"min":>4}  task')
+    for r in rows:
+        flag = '' if r['explicit'] else ' [inherited model]'
+        print(f'{r["agent"]:13} {r["type"][:20]:20} {r["model"][:20]:20} {r["effort"]:7} {r["turns"]:5} '
+              f'{r["out"] / 1000:6.1f} {r["usd"]:7.2f} {r["if_sonnet"]:8.2f} {r["min"]:4}  {r["desc"][:60]}{flag}')
+    sub = rows[1:]
+    print(f'\nmain ${rows[0]["usd"]:.2f} · {len(sub)} subagents ${sum(r["usd"] for r in sub):.2f}'
+          f' (on Sonnet: ${sum(r["if_sonnet"] for r in sub):.2f}) · prices: PRICE in scripts/routing-report')
+
+
+def add():
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    n = 0
+    with open(LEDGER, 'a') as out:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            missing = [k for k in ('sid8', 'agent', 'kind', 'model', 'effort', 'verdict') if k not in r]
+            if missing or r['kind'] not in KINDS or r['verdict'] not in VERDICTS:
+                sys.exit(f'refused {line.strip()[:120]}: missing {missing} or kind/verdict not in {KINDS} / {VERDICTS}')
+            r.setdefault('date', time.strftime('%Y-%m-%d'))
+            out.write(json.dumps(r) + '\n')
+            n += 1
+    print(f'{n} rows added to {LEDGER}')
+
+
+def summary():
+    try:
+        rows = [json.loads(l) for l in open(LEDGER) if l.strip()]
+    except OSError:
+        sys.exit('ledger is empty: no verdicts yet')
+    by = collections.defaultdict(lambda: {'right': 0, 'down': 0, 'up': 0, 'usd': 0.0, 'sids': set()})
+    for r in rows:
+        k = (r['kind'], tier(r['model']) or r['model'], r['effort'])
+        by[k][r['verdict']] += 1
+        by[k]['usd'] += r.get('usd', 0) or 0
+        by[k]['sids'].add(r['sid8'])
+    print(f'{"kind":18} {"model":7} {"effort":7} right down  up   $     sessions')
+    for (kind, model, effort), v in sorted(by.items()):
+        print(f'{kind:18} {model:7} {effort:7} {v["right"]:5} {v["down"]:4} {v["up"]:3} {v["usd"]:6.2f} {len(v["sids"]):4}')
+    print('\nRule candidates (>=3 same-direction verdicts across >=2 sessions, none the other way):')
+    hits = 0
+    for (kind, model, effort), v in sorted(by.items()):
+        for d, other in (('down', 'up'), ('up', 'down')):
+            if v[d] >= 3 and len(v['sids']) >= 2 and v[other] == 0:
+                print(f'  {kind} on {model}/{effort}: route {d.upper()} ({v[d]} verdicts, {len(v["sids"])} sessions)')
+                hits += 1
+    print('  none yet' if not hits else '  -> change the row in <brain>/routing.md and add a Changelog line')
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help'):
+        print(__doc__)
+    elif a[0] == '--add':
+        add()
+    elif a[0] == '--summary':
+        summary()
+    else:
+        report(a[0], '--json' in a)

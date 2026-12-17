@@ -1,0 +1,6 @@
+# generated / runtime state (memq + brainkit scripts); everything else is your memory
+index/memory-index.sqlite
+.locks/
+*.tmp
+.DS_Store
+personal/

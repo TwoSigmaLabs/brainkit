@@ -1,0 +1,10 @@
+{"script": "prompt-router.sh", "cases": [
+ {"name": "checkpoint phrase -> tracker checkpoint (tracker configured)", "expect": "context", "match": "TRACKER CHECKPOINT.*MCP: tracker", "input": {"prompt": "good checkpoint, update the tracker"}},
+ {"name": "wrap up -> tracker + /close-session", "expect": "context", "match": "Run /close-session", "input": {"prompt": "Let's wrap up for today"}, "check": "echo \"$OUT\" | grep -q TRACKER"},
+ {"name": "end of day -> /close-session", "expect": "context", "match": "close-session", "input": {"prompt": "ok end of day"}},
+ {"name": "explicit permission -> scoped-permission reminder", "expect": "context", "match": "scoped permission.*update-config", "input": {"prompt": "You have my explicit permission to merge PR 37"}},
+ {"name": "go ahead and deploy -> scoped-permission reminder", "expect": "context", "match": "scoped permission", "input": {"prompt": "go ahead and deploy to dev"}},
+ {"name": "ordinary prompt: silent", "expect": "none", "input": {"prompt": "why is the test failing in api?"}},
+ {"name": "[tracker].kind=none: no tracker nudge, close still routed", "expect": "context", "match": "Run /close-session", "env": {"BRAINKIT_CONFIG": "@T@/min.toml"}, "input": {"prompt": "wrap up"}, "check": "! echo \"$OUT\" | grep -q TRACKER"},
+ {"name": "[tracker].kind=none: checkpoint phrase alone is silent", "expect": "none", "env": {"BRAINKIT_CONFIG": "@T@/min.toml"}, "input": {"prompt": "good checkpoint"}}
+]}

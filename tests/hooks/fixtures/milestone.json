@@ -1,0 +1,10 @@
+{"script": "milestone.sh", "cases": [
+ {"name": "gh pr merge -> MILESTONE", "expect": "context", "match": "MILESTONE: run /close-session --milestone", "input": {"session_id": "m1", "tool_name": "Bash", "tool_input": {"command": "gh pr merge 37 --squash"}}},
+ {"name": "second milestone within 15 min: deduped", "expect": "none", "input": {"session_id": "m1", "tool_name": "Bash", "tool_input": {"command": "cd x && gh pr merge 38"}}},
+ {"name": "gcloud update-traffic -> MILESTONE", "expect": "context", "input": {"session_id": "m2", "tool_name": "Bash", "tool_input": {"command": "gcloud run services update-traffic svc --to-latest"}}},
+ {"name": "tracker MCP status done -> MILESTONE + tracker", "expect": "context", "match": "\\+ tracker", "input": {"session_id": "m3", "tool_name": "mcp__tracker__set_status", "tool_input": {"task_id": 1, "status": "done"}}},
+ {"name": "tracker MCP in_progress: silent", "expect": "none", "input": {"session_id": "m4", "tool_name": "mcp__tracker__set_status", "tool_input": {"status": "in_progress"}}},
+ {"name": "unrelated Bash: silent", "expect": "none", "input": {"session_id": "m5", "tool_name": "Bash", "tool_input": {"command": "echo gh pr merge is done later"}}},
+ {"name": "[tracker].kind=none: tracker MCP ignored", "expect": "none", "env": {"BRAINKIT_CONFIG": "@T@/min.toml"}, "input": {"session_id": "m6", "tool_name": "mcp__tracker__set_status", "tool_input": {"status": "done"}}},
+ {"name": "custom [hooks].milestone_commands", "expect": "context", "env": {"BRAINKIT_CONFIG": "@T@/min.toml"}, "input": {"session_id": "m7", "tool_name": "Bash", "tool_input": {"command": "make release"}}}
+]}
