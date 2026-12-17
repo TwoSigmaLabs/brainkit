@@ -413,6 +413,7 @@ def git_parts(toks):
 
 # ---------- guard-bash ----------
 RM_DANGER = {"/", "/*", "~", "~/", "~/*", "$HOME", "${HOME}", "$HOME/", "${HOME}/", "$HOME/*", "${HOME}/*", "/.", "/..", "//"}
+FETCH_SUBST = re.compile(r"(?:^|[;&|\n])\s*(?:sudo\s+)?(?:\S*/)?(?:bash|sh|zsh|python3?|node|perl|ruby|source|\.)\s[^;&|\n]*(?:<\(|\$\(|`)\s*(?:curl|wget)\b")
 DROP = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b|dropDatabase\s*\(|\.drop\s*\(\s*\)", re.I)
 
 
@@ -428,7 +429,8 @@ def check_rm(args):
         elif a not in (">", ">>", "<", "2", "&1"):
             targets.append(a)
     if {"r", "f"} <= flags:
-        bad = [t for t in targets if t in RM_DANGER or re.sub(r"/+$", "", t) in ("", "~", "$HOME", "${HOME}")]
+        bad = [t for t in targets if t in RM_DANGER or re.sub(r"/+$", "", t) in ("", "~", "$HOME", "${HOME}")
+               or os.path.normpath(os.path.expanduser(t)) in ("/", HOME)]
         if bad:
             return "rm -rf on %s would wipe the root or home directory" % bad[0]
     return None
@@ -464,6 +466,8 @@ def guard_bash(inp):
         return
     cmd = (inp.get("tool_input") or {}).get("command") or ""
     base = inp.get("cwd") or os.getcwd()
+    if FETCH_SUBST.search(strip_heredocs(cmd)[0]):
+        return out("PreToolUse", "deny", "running a download through <(…) or $(…) runs unreviewed code; save it, read it, then run it")
     ask, sql_seen, all_bodies, by_pipe = None, False, [], {}
     for pi, ci, toks, cd, bodies in walk(cmd):
         all_bodies = bodies
@@ -940,8 +944,9 @@ def notify(cat, title, body, sid="none", phone_c=False):
         prio = "high" if cat in ("B", "D", "E", "A-late") else "default"
         server = str(cfg("notify", "ntfy_server") or "https://ntfy.sh").rstrip("/")
         try:
-            r = subprocess.run(["curl", "-s", "-m", "5", "-o", "/dev/null", "-H", "Title: " + _ascii(title), "-H", "Priority: " + prio,
-                                "-H", "Tags: claude,%s" % cat, "--data-binary", body, "%s/%s" % (server, topic)],
+            r = subprocess.run(["curl", "-s", "-m", "5", "-o", "/dev/null", "-H", "Title: " + " ".join(_ascii(title).split()), "-H", "Priority: " + prio,
+                                "-H", "Tags: claude,%s" % cat, "--data-binary", "@-", "%s/%s" % (server, topic)],
+                               input=body.encode(),
                                stdout=dn, stderr=dn, timeout=8)
             if r.returncode != 0:
                 log("ntfy send failed")
@@ -1113,7 +1118,7 @@ def hookd(event, inp):
     elif event == "denied":
         ti = inp.get("tool_input") or {}
         tin = ti.get("command") or ti.get("file_path") or ti.get("url") or json.dumps(ti) if isinstance(ti, dict) else str(ti)
-        tin = str(tin)[:300]
+        tin = redact(str(tin))[:300]  # denied commands can carry secrets; this is logged and pushed to the phone
         tool, reason = inp.get("tool_name") or "", inp.get("reason") or ""
         append_line(os.path.join(LOGS, "denials.jsonl"), json.dumps(
             {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "sid": sid, "cwd": cwd, "tool": tool, "input": tin, "reason": reason}))
